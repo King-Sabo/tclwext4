@@ -13,6 +13,7 @@
  * whole file is probed as one volume.
  */
 #include "tclwext4.h"
+#include "ext4_crc32.h"     /* ext4_crc32c(), for the csum_seed check */
 #include <winioctl.h>
 #include <stdio.h>
 
@@ -31,6 +32,7 @@
 #define SBO_S_UUID           0x068
 #define SBO_S_VOLUME_NAME    0x078
 #define SBO_S_BLOCKS_HI      0x150
+#define SBO_S_CHECKSUM_SEED  0x270
 
 #define EXT4_VALID_FS        0x0001   /* s_state: cleanly unmounted     */
 #define EXT4_ERROR_FS        0x0002   /* s_state: errors were detected  */
@@ -158,6 +160,34 @@ bool tcl_probe_ext(HANDLE h, uint64_t off, uint64_t size, uint32_t sect, tcl_par
     if (incomp & EXT4_FINCOM_MMP) {
         p->force_ro = true;
         wcscat_s(p->ro_reason, _countof(p->ro_reason), L"mmp ");
+    }
+    /*
+     * metadata_csum_seed is accepted through the shadow in config/ext4_types.h,
+     * but only while the stored seed still equals the one lwext4 derives.
+     *
+     * The feature exists so tune2fs -U can change the UUID without rewriting
+     * every checksum: s_checksum_seed then keeps the old UUID-derived value.
+     * lwext4 always derives from the UUID, so while the two agree its checksums
+     * are bit-identical to the kernel's, and once they diverge every checksum
+     * it computes is wrong - reads fail verification, writes would corrupt.
+     *
+     * Read-only is enough to make a diverged filesystem harmless, since nothing
+     * is written: lwext4 guards both of its ext4_sb_write() calls on
+     * !fs->read_only, and tcl_bdev refuses writes to a handle opened read-only.
+     */
+    if (incomp & EXT4_FINCOM_CSUM_SEED) {
+        uint32_t stored  = rd32(sb, SBO_S_CHECKSUM_SEED);
+        uint32_t derived = ext4_crc32c(EXT4_CRC32_INIT, sb + SBO_S_UUID,
+                                       UUID_SIZE);
+        if (stored != derived) {
+            p->force_ro = true;
+            wcscat_s(p->ro_reason, _countof(p->ro_reason),
+                     L"csum-seed-differs-from-uuid ");
+            tcl_logf(L"tclwext4: scan: ext at %llu has metadata_csum_seed with "
+                     L"a seed (0x%08X) that does not match the UUID (0x%08X) - "
+                     L"read-only; the UUID was changed after mkfs",
+                     (unsigned long long)off, stored, derived);
+        }
     }
     /*
      * A dirty s_state is not on its own a reason to refuse writes.

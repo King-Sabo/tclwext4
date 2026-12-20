@@ -7,8 +7,14 @@ EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "lwext4", "lwext4.vcxproj", "{6B2F8C1A-9D3E-4A57-8B21-0C4E7F9A1D33}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "fatfs", "fatfs.vcxproj", "{C41B7E92-3A5D-4E18-9F62-7D0A5C38B441}"
+	ProjectSection(ProjectDependencies) = postProject
+		{6B2F8C1A-9D3E-4A57-8B21-0C4E7F9A1D33} = {6B2F8C1A-9D3E-4A57-8B21-0C4E7F9A1D33}
+	EndProjectSection
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "squashfuse", "squashfuse.vcxproj", "{9E2C4A17-6B83-4D5F-A012-3C7E91D46B58}"
+	ProjectSection(ProjectDependencies) = postProject
+		{6B2F8C1A-9D3E-4A57-8B21-0C4E7F9A1D33} = {6B2F8C1A-9D3E-4A57-8B21-0C4E7F9A1D33}
+	EndProjectSection
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "package", "package.vcxproj", "{2F8D6A45-71C3-4B90-8E52-A6D01F3B9C7E}"
 	ProjectSection(ProjectDependencies) = postProject

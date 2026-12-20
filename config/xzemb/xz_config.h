@@ -64,7 +64,23 @@
 
 #include "xz.h"
 
+/*
+ * XZ Embedded is Linux kernel code - its sources live under linux/lib/xz/ -
+ * so it calls the kernel allocator. These macros map that onto the CRT, which
+ * is what upstream's own userspace/xz_config.h does. Nothing here is a real
+ * call; kmalloc never reaches the linker.
+ *
+ * Upstream replaced kmalloc with kmalloc_obj in both the sources and its
+ * userspace config on 2026-11-20 (note the argument is a dereferenced object,
+ * not a type: kmalloc_obj(*s) expands to malloc(sizeof(*s))). Defining both
+ * keeps this header working with either generation, so a submodule bump cannot
+ * reintroduce "unresolved external symbol kmalloc_obj" - whichever name the
+ * sources use is defined, and the other is merely an unused macro.
+ */
 #define kmalloc(size, flags) malloc(size)
+#ifndef kmalloc_obj
+#	define kmalloc_obj(type) malloc(sizeof(type))
+#endif
 #define kfree(ptr) free(ptr)
 #define vmalloc(size) malloc(size)
 #define vfree(ptr) free(ptr)

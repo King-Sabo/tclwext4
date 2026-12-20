@@ -266,14 +266,36 @@ There are six submodules — three filesystem readers and three decompressors:
 | `external/zstd` | [facebook/zstd](https://github.com/facebook/zstd) | zstd decompression |
 | `external/xz-embedded` | [tukaani-project/xz-embedded](https://github.com/tukaani-project/xz-embedded) | xz decompression |
 
+All six are pinned to an exact commit, so a clone built today and the same
+clone built next year compile the same sources:
+
+| Path | Pinned at |
+|---|---|
+| `external/lwext4` | `b2d8fe0` (2026-11-21) |
+| `external/fatfs` | `R0.16` |
+| `external/squashfuse` | `v0.5.1` |
+| `external/lz4` | `v1.11.1` |
+| `external/zstd` | `v1.6.0` |
+| `external/xz-embedded` | `v2024-12-30` |
+
+lwext4 is pinned to a commit rather than a tag because its only tag, `v1.0.0`,
+is from 2016 and hundreds of commits behind; the pinned commit carries a run of
+on-disk correctness fixes in the paths this plugin writes through. Everything
+else is pinned to a release tag. `tools/pin-submodules.sh` is what established
+this and can re-establish it; to move one dependency, bump it on its own and
+commit the new gitlink, rather than re-running the script.
+
 `git submodule update --init --recursive` runs automatically as a pre-build step
 whenever any of them is missing, so a fresh clone builds without setup:
 `FetchLwext4` in `lwext4.vcxproj`, `FetchFatFs` in `fatfs.vcxproj`, `FetchSqfs`
 in `squashfuse.vcxproj` (which covers squashfuse, lz4 and zstd), and the
-equivalent at configure time under CMake. Each falls back to a direct
-`git clone` if the submodule update turns out to be a no-op, which happens when
-`.gitmodules` lists a path with no gitlink in the index. All need `git` on
-PATH.
+equivalent at configure time under CMake. All need `git` on PATH.
+
+Each falls back to a direct `git clone` if the submodule update turns out to be
+a no-op. That fallback now only matters when building from a source archive
+rather than a clone, since an archive carries no index to hold gitlinks - and
+note that it clones the default branch tip, so **a source-archive build is not
+reproducible**. Clone the repository if that matters to you.
 
 Open `tclwext4.sln` in Visual Studio 2022 and build Release for x64 and Win32,
 or from a developer prompt:
@@ -300,7 +322,7 @@ differences are worth knowing before touching any of them:
 
 | Library | How it is configured |
 |---|---|
-| lwext4 | `config/generated/ext4_config.h`, found through its `#ifndef`-guarded include hook |
+| lwext4 | `config/generated/ext4_config.h`, found through its `#ifndef`-guarded include hook, plus `config/ext4_types.h` shadowing the feature mask (see metadata_csum_seed) |
 | FatFs | sources staged into `build/fatfs/` with our `config/ffconf.h` beside them |
 | squashfuse | pre-generated `config/squashfuse/swap.*.inc`, plus `HAVE_*_H` defines for the codecs |
 
@@ -460,7 +482,25 @@ clean clone in Visual Studio alone.
 
 Instead the decoder is [XZ Embedded](https://github.com/tukaani-project/xz-embedded),
 five files with no build system, configured through `config/xzemb/xz_config.h`
-in the same way FatFs is configured through `config/ffconf.h`. Its API is
+in the same way FatFs is configured through `config/ffconf.h`.
+
+`config/xzemb/xz_config.h` is derived from the submodule's own
+`userspace/xz_config.h`, and **the two are version-coupled: a bump must re-sync
+them**. Upstream changed both halves together on 2026-11-20, replacing
+`kmalloc(size, flags)` with `kmalloc_obj(type)` in both the decoder sources and
+its userspace config. An unpinned tree picked up the new sources against this
+old config and failed to link with `unresolved external symbol kmalloc_obj`,
+referenced from `xz_dec_stream.obj`, `xz_dec_lzma2.obj` and `xz_dec_bcj.obj` -
+a link error rather than a compile error, because an undefined `kmalloc_obj`
+parses as an implicit function declaration.
+
+`config/xzemb/xz_config.h` now defines **both** names, so it builds against
+either generation and a bump cannot reintroduce that link error - whichever the
+sources call is defined, and the other is an unused macro. Note `kmalloc_obj`
+takes a dereferenced object rather than a type: `kmalloc_obj(*s)` expands to
+`malloc(sizeof(*s))`. Verified by compiling all five sources at both
+`v2024-12-30` and `52f2742` against this header, with no undefined allocator
+symbols left in either. Its API is
 nothing like liblzma's, so about sixty lines of glue live in
 **`config/squashfuse/win_decompress.c.inc`**, which shadows squashfuse's file of
 the same name and adds `sqfs_decompressor_xz` alongside the gzip one.
@@ -506,6 +546,7 @@ read-only, rather than risking corruption, when any of these hold:
 | `INCOMPAT_MMP` set | multi-mount protection cannot be honoured |
 | `s_state` dirty **and no journal** | nothing could have replayed, so inconsistencies may be real |
 | `s_state` has `EXT4_ERROR_FS` | errors were recorded and no `e2fsck` has run since |
+| `metadata_csum_seed` whose seed no longer matches the UUID | see below |
 | the media turns out to be write protected | discovered at the first write, not at open |
 | physical drive, process not elevated | raw disk writes need admin |
 | `readonly=1` in the ini | user override |
@@ -522,6 +563,35 @@ flag, exactly as the kernel does. A failed read-write mount therefore tears down
 and retries read-only rather than giving up, and the volume appears with
 `media-write-protected` as its reason. Locked SD-card adapters and sticks with a
 physical switch land here.
+
+### metadata_csum_seed
+
+e2fsprogs 1.47 turned `metadata_csum_seed` (incompat `0x2000`) on by default, so
+essentially every ext4 filesystem created by a current distribution carries it.
+lwext4 does not know the bit and refuses to mount, which would leave this plugin
+unable to open newly-created filesystems at all. `config/ext4_types.h` shadows
+lwext4's header to add the bit to `EXT4_SUPPORTED_FINCOM`.
+
+That is safe because the feature changes nothing on disk. It only says "take the
+checksum seed from `s_checksum_seed` rather than deriving it from the UUID", and
+exists so `tune2fs -U` can change the UUID without rewriting every checksum.
+`mke2fs` sets `s_checksum_seed = crc32c(~0, uuid)` at creation, and lwext4
+always derives from the UUID - in `ext4_balloc.c`, `ext4_dir.c`,
+`ext4_dir_idx.c`, `ext4_extent.c`, `ext4_fs.c`, `ext4_ialloc.c`,
+`ext4_journal.c` and `ext4_xattr.c`, all through
+`ext4_crc32c(EXT4_CRC32_INIT, sb->uuid, sizeof(sb->uuid))`. While the two agree,
+every checksum lwext4 reads and writes is bit-identical to the kernel's.
+
+Once they diverge - which only happens after the UUID is changed - all of them
+are wrong: reads fail verification and writes would put bad checksums on disk.
+So `tcl_probe_ext()` compares `s_checksum_seed` against the derived value and
+forces the volume read-only when they differ, with
+`csum-seed-differs-from-uuid` as the reason. Read-only is sufficient there, since
+lwext4 guards both of its `ext4_sb_write()` calls on `!fs->read_only` and
+`tcl_bdev` refuses writes to a read-only handle.
+
+Widening the mask without that check would not be safe, and the two belong
+together.
 
 **A dirty `s_state` alone does not force read-only.** For a journalled
 filesystem the kernel clears `s_state` on mount and restores it on clean
