@@ -1,12 +1,24 @@
 [submodule "external/lwext4"]
 	path = external/lwext4
 	url = https://github.com/gkostka/lwext4.git
+	shallow = true
 [submodule "external/fatfs"]
 	path = external/fatfs
 	url = https://github.com/abbrev/fatfs.git
+	shallow = true
 [submodule "external/squashfuse"]
 	path = external/squashfuse
 	url = https://github.com/vasi/squashfuse.git
+	shallow = true
 [submodule "external/lz4"]
 	path = external/lz4
 	url = https://github.com/lz4/lz4.git
+	shallow = true
+[submodule "external/zstd"]
+	path = external/zstd
+	url = https://github.com/facebook/zstd.git
+	shallow = true
+[submodule "external/xz-embedded"]
+	path = external/xz-embedded
+	url = https://github.com/tukaani-project/xz-embedded.git
+	shallow = true

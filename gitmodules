@@ -1,3 +1,0 @@
-[submodule "external/lwext4"]
-	path = external/lwext4
-	url = https://github.com/gkostka/lwext4.git
